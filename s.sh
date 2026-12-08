@@ -8,7 +8,7 @@ cat << 'EOF' > games-emulation/fulldex-bin/fulldex-bin-1.8.0.ebuild
 
 EAPI=8
 
-inherit desktop wrapper xdg
+inherit desktop xdg
 
 DESCRIPTION="All-in-one launcher for DS, GBA and 3DS games at 60 fps in widescreen"
 HOMEPAGE="https://fulldex.co.uk https://github.com/mamesj/fulldex"
@@ -48,7 +48,28 @@ src_install() {
 
 	doicon "${FILESDIR}/fulldex.png"
 
-	make_wrapper fulldex /opt/fulldex/pokemon-ds-wide /opt/fulldex
+	cat <<- 'EOF' > "${T}/fulldex" || die
+		#!/bin/sh
+		ROM_TARGET="${HOME}/.roms"
+		DATA_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/pokemon-ds-wide"
+		DEFAULT_ROM_DIR="${DATA_DIR}/roms"
+
+		mkdir -p "${ROM_TARGET}" "${DATA_DIR}"
+
+		if [ -L "${DEFAULT_ROM_DIR}" ]; then
+			ln -sfn "${ROM_TARGET}" "${DEFAULT_ROM_DIR}"
+		elif [ -d "${DEFAULT_ROM_DIR}" ]; then
+			cp -rn "${DEFAULT_ROM_DIR}/." "${ROM_TARGET}/" 2>/dev/null || true
+			rm -rf "${DEFAULT_ROM_DIR}"
+			ln -s "${ROM_TARGET}" "${DEFAULT_ROM_DIR}"
+		elif [ ! -e "${DEFAULT_ROM_DIR}" ]; then
+			ln -s "${ROM_TARGET}" "${DEFAULT_ROM_DIR}"
+		fi
+
+		cd /opt/fulldex || exit 1
+		exec ./pokemon-ds-wide "$@"
+	EOF
+	newbin "${T}/fulldex" fulldex
 	dosym fulldex /usr/bin/pokemon-ds-wide
 
 	cat <<- 'EOF' > "${T}/fulldex.desktop" || die
