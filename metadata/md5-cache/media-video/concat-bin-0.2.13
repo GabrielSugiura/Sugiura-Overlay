@@ -1,0 +1,13 @@
+DEFINED_PHASES=install unpack
+DESCRIPTION=Free, open-source, cross-platform non-linear video editor
+EAPI=8
+HOMEPAGE=https://concatapp.com https://github.com/jub0t/Concat
+INHERIT=desktop
+KEYWORDS=~amd64
+LICENSE=AGPL-3+
+RDEPEND=sys-fs/fuse:0
+RESTRICT=strip
+SLOT=0
+SRC_URI=https://github.com/jub0t/Concat/releases/download/v0.2.13/Concat-0.2.13-x86_64.AppImage
+_eclasses_=desktop	e447b5f77146d69797e9f03ff177f3f1
+_md5_=440ad84950b86588e2563112db6d9e3b

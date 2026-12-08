@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>pggleme@protonmail.com</email>
+		<name>Gabriel Sugiura</name>
+	</maintainer>
+	<use>
+		<flag name="glx">Use the legacy X11 GLX build instead of the default EGL build</flag>
+	</use>
+	<upstream>
+		<remote-id type="github">friction2d/friction</remote-id>
+	</upstream>
+</pkgmetadata>
