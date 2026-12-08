@@ -41,11 +41,7 @@ src_install() {
 	doins -r "${target_dir}"/.
 	fperms +x /opt/fulldex/pokemon-ds-wide
 
-	local icon
-	icon=$(find "${target_dir}" -maxdepth 2 \( -name "*.png" -o -name "*.svg" \) | head -n 1)
-	if [[ -n "${icon}" ]]; then
-		newicon "${icon}" "fulldex.${icon##*.}"
-	fi
+	doicon "${FILESDIR}/fulldex.png"
 
 	make_wrapper fulldex /opt/fulldex/pokemon-ds-wide /opt/fulldex
 	dosym fulldex /usr/bin/pokemon-ds-wide
