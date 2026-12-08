@@ -52,8 +52,8 @@ src_install() {
 		target_bin="/opt/friction/bin/friction"
 	fi
 
-	if [[ -d "${srcdir}/bin" ]]; then
-		fperms +x /opt/friction/bin/*
+	if [[ -d "${ED}/opt/friction/bin" ]]; then
+		find "${ED}/opt/friction/bin" -type f -exec chmod +x {} + || die
 	fi
 
 	local icon

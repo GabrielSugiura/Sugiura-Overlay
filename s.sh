@@ -2,89 +2,88 @@
 
 cd ~/Sugiura-Overlay
 
-cat << 'EOF' > games-emulation/fulldex-bin/fulldex-bin-1.8.0.ebuild
+cat << 'EOF' > media-gfx/friction-bin/friction-bin-1.0.0.ebuild
 # Copyright 2026 Gentoo Authors
 # Distributed under the terms of the GNU General Public License v2
 
 EAPI=8
 
-inherit desktop xdg
+inherit desktop wrapper xdg
 
-DESCRIPTION="All-in-one launcher for DS, GBA and 3DS games at 60 fps in widescreen"
-HOMEPAGE="https://fulldex.co.uk https://github.com/mamesj/fulldex"
+DESCRIPTION="Open-source 2D motion graphics and vector/raster animation software"
+HOMEPAGE="https://friction.graphics https://github.com/friction2d/friction"
 SRC_URI="
-	https://github.com/mamesj/fulldex/releases/download/v${PV}/pokemon-ds-wide-pc-linux-x86_64.tar.gz
-		-> ${P}-linux-x86_64.tar.gz
+	!glx? (
+		https://github.com/friction2d/friction/releases/download/v${PV}/friction-${PV}-linux-x86_64.tar.xz
+	)
+	glx? (
+		https://github.com/friction2d/friction/releases/download/v${PV}/friction-${PV}-linux-x86_64-GLX.tar.xz
+	)
 "
 
 S="${WORKDIR}"
 
-LICENSE="GPL-3 OFL-1.1"
+LICENSE="GPL-3+"
 SLOT="0"
 KEYWORDS="~amd64"
+IUSE="glx"
 RESTRICT="strip"
 
 RDEPEND="
-	elibc_glibc? ( >=sys-libs/glibc-2.38 )
-	media-libs/alsa-lib
-	media-libs/libsdl2
-	virtual/opengl
+	media-libs/fontconfig
+	media-libs/freetype
+	media-libs/libglvnd
+	sys-apps/dbus
+	virtual/zlib:=
 	x11-libs/libX11
+	x11-libs/libxcb
+	x11-libs/libxkbcommon
 "
 
 QA_PREBUILT="*"
 
 src_install() {
-	local bin_path
-	bin_path=$(find "${WORKDIR}" -maxdepth 3 -type f -name "pokemon-ds-wide" | head -n 1)
-	[[ -z "${bin_path}" ]] && die "Binário pokemon-ds-wide não encontrado"
+	local srcdir
+	srcdir=$(find "${WORKDIR}" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+	[[ -z "${srcdir}" ]] && srcdir="${WORKDIR}"
 
-	local target_dir
-	target_dir=$(dirname "${bin_path}")
+	insinto /opt/friction
+	doins -r "${srcdir}"/.
 
-	insinto /opt/fulldex
-	doins -r "${target_dir}"/.
-	fperms +x /opt/fulldex/pokemon-ds-wide
+	local target_bin="/opt/friction/friction"
+	if [[ -f "${srcdir}/friction" ]]; then
+		fperms +x /opt/friction/friction
+	elif [[ -f "${srcdir}/bin/friction" ]]; then
+		target_bin="/opt/friction/bin/friction"
+	fi
 
-	doicon "${FILESDIR}/fulldex.png"
+	if [[ -d "${ED}/opt/friction/bin" ]]; then
+		find "${ED}/opt/friction/bin" -type f -exec chmod +x {} + || die
+	fi
 
-	cat <<- 'EOF' > "${T}/fulldex" || die
-		#!/bin/sh
-		ROM_TARGET="${HOME}/.roms"
-		DATA_DIR="${XDG_DATA_HOME:-${HOME}/.local/share}/pokemon-ds-wide"
-		DEFAULT_ROM_DIR="${DATA_DIR}/roms"
+	local icon
+	icon=$(find "${srcdir}" -maxdepth 4 \
+		\( -name "friction.svg" -o -name "friction.png" -o -name "graphics.friction.Friction.*" \) \
+		| head -n 1)
+	if [[ -n "${icon}" ]]; then
+		newicon "${icon}" "friction.${icon##*.}"
+	fi
 
-		mkdir -p "${ROM_TARGET}" "${DATA_DIR}"
+	make_wrapper friction "${target_bin}" /opt/friction
 
-		if [ -L "${DEFAULT_ROM_DIR}" ]; then
-			ln -sfn "${ROM_TARGET}" "${DEFAULT_ROM_DIR}"
-		elif [ -d "${DEFAULT_ROM_DIR}" ]; then
-			cp -rn "${DEFAULT_ROM_DIR}/." "${ROM_TARGET}/" 2>/dev/null || true
-			rm -rf "${DEFAULT_ROM_DIR}"
-			ln -s "${ROM_TARGET}" "${DEFAULT_ROM_DIR}"
-		elif [ ! -e "${DEFAULT_ROM_DIR}" ]; then
-			ln -s "${ROM_TARGET}" "${DEFAULT_ROM_DIR}"
-		fi
-
-		cd /opt/fulldex || exit 1
-		exec ./pokemon-ds-wide "$@"
-	EOF
-	newbin "${T}/fulldex" fulldex
-	dosym fulldex /usr/bin/pokemon-ds-wide
-
-	cat <<- 'EOF' > "${T}/fulldex.desktop" || die
+	cat <<- 'EOF' > "${T}/friction.desktop" || die
 		[Desktop Entry]
 		Version=1.0
 		Type=Application
-		Name=FullDex
-		GenericName=DS, GBA & 3DS Launcher
-		Comment=All-in-one launcher for DS, GBA and 3DS games at 60 fps in widescreen
-		Exec=/usr/bin/fulldex
-		Icon=fulldex
+		Name=Friction
+		GenericName=2D Animation Software
+		Comment=Open-source 2D motion graphics and vector/raster animation software
+		Exec=/usr/bin/friction %f
+		Icon=friction
 		Terminal=false
-		Categories=Game;Emulator;
-		StartupWMClass=pokemon-ds-wide
+		Categories=Graphics;2DGraphics;VectorGraphics;
+		StartupWMClass=friction
 	EOF
-	domenu "${T}/fulldex.desktop"
+	domenu "${T}/friction.desktop"
 }
 EOF
