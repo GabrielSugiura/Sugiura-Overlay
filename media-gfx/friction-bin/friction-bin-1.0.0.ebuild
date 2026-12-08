@@ -44,20 +44,40 @@ src_install() {
 
 	insinto /opt/friction
 	doins -r "${srcdir}"/.
-	fperms +x /opt/friction/friction
+
+	local target_bin="/opt/friction/friction"
+	if [[ -f "${srcdir}/friction" ]]; then
+		fperms +x /opt/friction/friction
+	elif [[ -f "${srcdir}/bin/friction" ]]; then
+		target_bin="/opt/friction/bin/friction"
+	fi
 
 	if [[ -d "${srcdir}/bin" ]]; then
 		fperms +x /opt/friction/bin/*
 	fi
 
 	local icon
-	icon=$(find "${srcdir}" -maxdepth 3 \
+	icon=$(find "${srcdir}" -maxdepth 4 \
 		\( -name "friction.svg" -o -name "friction.png" -o -name "graphics.friction.Friction.*" \) \
 		| head -n 1)
 	if [[ -n "${icon}" ]]; then
-		doicon "${icon}"
+		newicon "${icon}" "friction.${icon##*.}"
 	fi
 
-	make_wrapper friction /opt/friction/friction /opt/friction
-	make_desktop_entry friction "Friction" friction "Graphics;2DGraphics;VectorGraphics;"
+	make_wrapper friction "${target_bin}" /opt/friction
+
+	cat <<- 'EOF' > "${T}/friction.desktop" || die
+		[Desktop Entry]
+		Version=1.0
+		Type=Application
+		Name=Friction
+		GenericName=2D Animation Software
+		Comment=Open-source 2D motion graphics and vector/raster animation software
+		Exec=/usr/bin/friction %f
+		Icon=friction
+		Terminal=false
+		Categories=Graphics;2DGraphics;VectorGraphics;
+		StartupWMClass=friction
+	EOF
+	domenu "${T}/friction.desktop"
 }

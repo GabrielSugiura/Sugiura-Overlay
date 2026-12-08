@@ -3,7 +3,7 @@
 
 EAPI=8
 
-inherit desktop wrapper
+inherit desktop wrapper xdg
 
 DESCRIPTION="All-in-one launcher for DS, GBA and 3DS games at 60 fps in widescreen"
 HOMEPAGE="https://fulldex.co.uk https://github.com/mamesj/fulldex"
@@ -30,16 +30,38 @@ RDEPEND="
 QA_PREBUILT="*"
 
 src_install() {
-	local target_dir="${S}"
-	if [[ -d "${S}/pokemon-ds-wide" && ! -f "${S}/pokemon-ds-wide" ]]; then
-		target_dir="${S}/pokemon-ds-wide"
-	fi
+	local bin_path
+	bin_path=$(find "${WORKDIR}" -maxdepth 3 -type f -name "pokemon-ds-wide" | head -n 1)
+	[[ -z "${bin_path}" ]] && die "Binário pokemon-ds-wide não encontrado"
+
+	local target_dir
+	target_dir=$(dirname "${bin_path}")
 
 	insinto /opt/fulldex
 	doins -r "${target_dir}"/.
 	fperms +x /opt/fulldex/pokemon-ds-wide
 
+	local icon
+	icon=$(find "${target_dir}" -maxdepth 2 \( -name "*.png" -o -name "*.svg" \) | head -n 1)
+	if [[ -n "${icon}" ]]; then
+		newicon "${icon}" "fulldex.${icon##*.}"
+	fi
+
 	make_wrapper fulldex /opt/fulldex/pokemon-ds-wide /opt/fulldex
 	dosym fulldex /usr/bin/pokemon-ds-wide
-	make_desktop_entry fulldex "FullDex" "" "Game;Emulator;"
+
+	cat <<- 'EOF' > "${T}/fulldex.desktop" || die
+		[Desktop Entry]
+		Version=1.0
+		Type=Application
+		Name=FullDex
+		GenericName=DS, GBA & 3DS Launcher
+		Comment=All-in-one launcher for DS, GBA and 3DS games at 60 fps in widescreen
+		Exec=/usr/bin/fulldex
+		Icon=fulldex
+		Terminal=false
+		Categories=Game;Emulator;
+		StartupWMClass=pokemon-ds-wide
+	EOF
+	domenu "${T}/fulldex.desktop"
 }

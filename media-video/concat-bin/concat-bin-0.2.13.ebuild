@@ -3,7 +3,7 @@
 
 EAPI=8
 
-inherit desktop
+inherit desktop wrapper xdg
 
 DESCRIPTION="Free, open-source, cross-platform non-linear video editor"
 HOMEPAGE="https://concatapp.com https://github.com/jub0t/Concat"
@@ -23,13 +23,37 @@ RDEPEND="
 QA_PREBUILT="*"
 
 src_unpack() {
-	cp "${DISTDIR}/${A}" "${S}/" || die
+	cp "${DISTDIR}/${A}" "${S}/concat.AppImage" || die
+	chmod +x "${S}/concat.AppImage" || die
 }
 
 src_install() {
 	exeinto /opt/concat
-	newexe "${A}" concat.AppImage
+	doexe "${S}/concat.AppImage"
 
-	dosym ../opt/concat/concat.AppImage /usr/bin/concat
-	make_desktop_entry concat "Concat" "" "AudioVideo;Video;AudioVideoEditing;"
+	make_wrapper concat /opt/concat/concat.AppImage
+
+	(
+		cd "${T}" && "${S}/concat.AppImage" --appimage-extract "*.png" >/dev/null 2>&1
+	) || true
+	local icon
+	icon=$(find "${T}/squashfs-root" -type f -name "*.png" 2>/dev/null | head -n 1)
+	if [[ -n "${icon}" ]]; then
+		newicon "${icon}" concat.png
+	fi
+
+	cat <<- 'EOF' > "${T}/concat.desktop" || die
+		[Desktop Entry]
+		Version=1.0
+		Type=Application
+		Name=Concat
+		GenericName=Video Editor
+		Comment=Free, open-source, cross-platform non-linear video editor
+		Exec=/usr/bin/concat %U
+		Icon=concat
+		Terminal=false
+		Categories=AudioVideo;Video;AudioVideoEditing;
+		StartupWMClass=concat
+	EOF
+	domenu "${T}/concat.desktop"
 }
