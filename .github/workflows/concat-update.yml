@@ -1,6 +1,3 @@
-cd ~/sugiura-overlay
-
-cat << 'EOF' > .github/workflows/update-concat.yml
 name: Update Concat Packages
 
 on:
@@ -177,8 +174,3 @@ jobs:
             git commit -m "media-video/concat{,-bin}: bump to ${NEW_VER}"
             git push
           fi
-EOF
-
-git add .github/workflows/update-concat.yml
-git commit -m "ci: set MAKEOPTS and git safe.directory in updater workflow"
-git push
