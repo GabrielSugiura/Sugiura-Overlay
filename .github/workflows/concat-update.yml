@@ -1,3 +1,6 @@
+cd ~/sugiura-overlay
+
+cat << 'EOF' > .github/workflows/update-concat.yml
 name: Update Concat Packages
 
 on:
@@ -60,7 +63,10 @@ jobs:
 
           emerge-webrsync
 
-          echo 'ACCEPT_KEYWORDS="~amd64"' >> /etc/portage/make.conf
+          printf '%s\n' \
+            'ACCEPT_KEYWORDS="~amd64"' \
+            "MAKEOPTS=\"-j$(nproc)\"" >> /etc/portage/make.conf
+
           FEATURES="getbinpkg" emerge --quiet --oneshot dev-vcs/git dev-util/pkgdev
 
       - name: Checkout repository with Git
@@ -70,6 +76,7 @@ jobs:
       - name: Bump concat-bin and concat ebuilds
         if: steps.check.outputs.updated == 'true'
         run: |
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
           NEW_VER="${{ steps.check.outputs.new_ver }}"
 
           # 1. Atualizar media-video/concat-bin
@@ -170,3 +177,8 @@ jobs:
             git commit -m "media-video/concat{,-bin}: bump to ${NEW_VER}"
             git push
           fi
+EOF
+
+git add .github/workflows/update-concat.yml
+git commit -m "ci: set MAKEOPTS and git safe.directory in updater workflow"
+git push
