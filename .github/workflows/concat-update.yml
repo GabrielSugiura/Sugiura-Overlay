@@ -37,7 +37,7 @@ jobs:
 
           if [[ -f "media-video/concat-bin/concat-bin-${NEW_VER}.ebuild" && -f "media-video/concat/concat-${NEW_VER}.ebuild" ]]; then
             echo "updated=false" >> "${GITHUB_OUTPUT}"
-            echo "Pacotes já estão na versão mais recente (${NEW_VER})."
+            echo "Os pacotes já estão na versão mais recente (${NEW_VER})."
           else
             echo "updated=true" >> "${GITHUB_OUTPUT}"
             echo "Nova versão encontrada: ${NEW_VER}"
@@ -46,7 +46,7 @@ jobs:
       - name: Setup Portage tree, Git and packaging tools
         if: steps.check.outputs.updated == 'true'
         run: |
-          mkdir -p /etc/portage/repos.conf /etc/portage/package.accept_keywords /var/db/repos/gentoo /var/cache/distfiles
+          mkdir -p /etc/portage/repos.conf /var/db/repos/gentoo /var/cache/distfiles
 
           cat << 'EOF' > /etc/portage/repos.conf/gentoo.conf
           [DEFAULT]
@@ -60,12 +60,8 @@ jobs:
 
           emerge-webrsync
 
-          printf '%s\n' \
-            'dev-util/pkgdev ~amd64' \
-            'dev-util/pkgcheck ~amd64' \
-            'dev-util/pycargoebuild ~amd64' > /etc/portage/package.accept_keywords/ci
-
-          FEATURES="getbinpkg" emerge --quiet --oneshot dev-vcs/git dev-util/pkgdev dev-util/pycargoebuild
+          echo 'ACCEPT_KEYWORDS="~amd64"' >> /etc/portage/make.conf
+          FEATURES="getbinpkg" emerge --quiet --oneshot dev-vcs/git dev-util/pkgdev
 
       - name: Checkout repository with Git
         if: steps.check.outputs.updated == 'true'
@@ -89,21 +85,25 @@ jobs:
             git mv "${OLD_SRC}" "media-video/concat/concat-${NEW_VER}.ebuild"
           fi
 
-          curl -fsSL "https://github.com/jub0t/Concat/archive/refs/tags/v${NEW_VER}.tar.gz" -o "/tmp/concat-${NEW_VER}.tar.gz"
-          tar -xzf "/tmp/concat-${NEW_VER}.tar.gz" -C /tmp "Concat-${NEW_VER}/src/Cargo.lock" "Concat-${NEW_VER}/flake.nix"
-
-          # Sincronizar SKIA_TAG e SKIA_KEY a partir do flake.nix upstream, se presentes
           python3 - "${NEW_VER}" << 'EOF'
-          import pathlib, re, sys
+          import pathlib, re, sys, tomllib, urllib.parse, urllib.request, tarfile
 
           ver = sys.argv[1]
-          flake_path = pathlib.Path(f"/tmp/Concat-{ver}/flake.nix")
+          tar_path = pathlib.Path(f"/tmp/concat-{ver}.tar.gz")
+          url = f"https://github.com/jub0t/Concat/archive/refs/tags/v{ver}.tar.gz"
+          urllib.request.urlretrieve(url, tar_path)
+
+          with tarfile.open(tar_path, "r:gz") as tf:
+              members = [m for m in tf.getmembers() if m.name in (f"Concat-{ver}/src/Cargo.lock", f"Concat-{ver}/flake.nix")]
+              tf.extractall("/tmp", members=members)
+
           ebuild_path = pathlib.Path(f"media-video/concat/concat-{ver}.ebuild")
+          ebuild = ebuild_path.read_text(encoding="utf-8")
 
-          if flake_path.exists() and ebuild_path.exists():
-              flake = flake_path.read_text()
-              ebuild = ebuild_path.read_text()
-
+          # Atualizar SKIA_TAG e SKIA_KEY a partir do flake.nix, se existir
+          flake_path = pathlib.Path(f"/tmp/Concat-{ver}/flake.nix")
+          if flake_path.exists():
+              flake = flake_path.read_text(encoding="utf-8")
               m_ver = re.search(r'skiaVersion\s*=\s*"([^"]+)"', flake)
               m_feat = re.search(r'skiaKeyFeatures\s*=\s*"([^"]+)"', flake)
               m_key = re.search(r'x86_64-linux\s*=\s*\{[^}]*key\s*=\s*"([^"]+)"', flake, re.S)
@@ -116,10 +116,43 @@ jobs:
                       key = key.replace("${skiaKeyFeatures}", m_feat.group(1))
                   ebuild = re.sub(r'^SKIA_KEY="[^"]*"', f'SKIA_KEY="{key}"', ebuild, flags=re.M)
 
-              ebuild_path.write_text(ebuild)
+          # Atualizar CRATES (e GIT_CRATES, se aplicável) a partir de src/Cargo.lock
+          lock_path = pathlib.Path(f"/tmp/Concat-{ver}/src/Cargo.lock")
+          lock_data = tomllib.loads(lock_path.read_text(encoding="utf-8"))
+
+          crates = []
+          git_crates = {}
+          for pkg in lock_data.get("package", []):
+              name = pkg.get("name")
+              version = pkg.get("version")
+              source = pkg.get("source", "")
+              if not name or not version or not source:
+                  continue
+              if source == "registry+https://github.com/rust-lang/crates.io-index":
+                  crates.append(f"{name}@{version}")
+              elif source.startswith("git+"):
+                  parsed = urllib.parse.urlparse(source[4:])
+                  rev = parsed.fragment
+                  clean_url = urllib.parse.urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", "", ""))
+                  repo_name = pathlib.PurePosixPath(parsed.path).name.removesuffix(".git")
+                  if rev:
+                      git_crates[name] = f"{clean_url};{rev};{repo_name}-%commit%"
+
+          crates = sorted(set(crates))
+          crates_block = 'CRATES="\n' + "".join(f"\t{c}\n" for c in crates) + '"'
+
+          ebuild = re.sub(r'declare -A GIT_CRATES=\(\n.*?\n\)\n*', '', ebuild, flags=re.S)
+          if git_crates:
+              git_lines = ["declare -A GIT_CRATES=("]
+              for k in sorted(git_crates):
+                  git_lines.append(f'\t[{k}]="{git_crates[k]}"')
+              git_lines.append(")\n")
+              ebuild = ebuild.replace("inherit cargo", "\n".join(git_lines) + "\ninherit cargo", 1)
+
+          ebuild = re.sub(r'^CRATES=".*?"', crates_block, ebuild, count=1, flags=re.S | re.M)
+          ebuild_path.write_text(ebuild, encoding="utf-8")
           EOF
 
-          pycargoebuild -i "media-video/concat/concat-${NEW_VER}.ebuild" "/tmp/Concat-${NEW_VER}/src"
           (cd media-video/concat && pkgdev manifest)
 
           # 3. Validar metadados e sintaxe dos ebuilds
