@@ -15,15 +15,13 @@ jobs:
       image: gentoo/stage3:latest
 
     steps:
-      - name: Checkout overlay
+      - name: Checkout overlay files
         uses: actions/checkout@v4
 
       - name: Check upstream latest release
         id: check
         run: |
-          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
-
-          NEW_VER=$(python3 -c '
+          NEW_VER=$(python3 - << 'EOF'
           import json, urllib.request
           req = urllib.request.Request(
               "https://api.github.com/repos/jub0t/Concat/releases/latest",
@@ -32,7 +30,8 @@ jobs:
           with urllib.request.urlopen(req) as resp:
               data = json.load(resp)
           print(data["tag_name"].lstrip("v"))
-          ')
+          EOF
+          )
 
           echo "new_ver=${NEW_VER}" >> "${GITHUB_OUTPUT}"
 
@@ -44,10 +43,10 @@ jobs:
             echo "Nova versão encontrada: ${NEW_VER}"
           fi
 
-      - name: Setup Portage tree and packaging tools
+      - name: Setup Portage tree, Git and packaging tools
         if: steps.check.outputs.updated == 'true'
         run: |
-          mkdir -p /etc/portage/repos.conf /etc/portage/package.accept_keywords /var/db/repos/gentoo
+          mkdir -p /etc/portage/repos.conf /etc/portage/package.accept_keywords /var/db/repos/gentoo /var/cache/distfiles
 
           cat << 'EOF' > /etc/portage/repos.conf/gentoo.conf
           [DEFAULT]
@@ -55,18 +54,22 @@ jobs:
 
           [gentoo]
           location = /var/db/repos/gentoo
-          sync-type = git
-          sync-uri = https://github.com/gentoo-mirror/gentoo.git
+          sync-type = webrsync
+          sync-uri = https://distfiles.gentoo.org/snapshots
           EOF
 
-          git clone --depth 1 https://github.com/gentoo-mirror/gentoo.git /var/db/repos/gentoo
+          emerge-webrsync
 
           printf '%s\n' \
             'dev-util/pkgdev ~amd64' \
             'dev-util/pkgcheck ~amd64' \
             'dev-util/pycargoebuild ~amd64' > /etc/portage/package.accept_keywords/ci
 
-          emerge --quiet --oneshot dev-util/pkgdev dev-util/pycargoebuild
+          FEATURES="getbinpkg" emerge --quiet --oneshot dev-vcs/git dev-util/pkgdev dev-util/pycargoebuild
+
+      - name: Checkout repository with Git
+        if: steps.check.outputs.updated == 'true'
+        uses: actions/checkout@v4
 
       - name: Bump concat-bin and concat ebuilds
         if: steps.check.outputs.updated == 'true'
