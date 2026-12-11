@@ -1,4 +1,4 @@
-name: Update Concat Packages
+name: Update Concat Bin
 
 on:
   schedule:
@@ -9,7 +9,7 @@ permissions:
   contents: write
 
 jobs:
-  update-concat:
+  update-concat-bin:
     runs-on: ubuntu-latest
     container:
       image: gentoo/stage3:latest
@@ -35,9 +35,9 @@ jobs:
 
           echo "new_ver=${NEW_VER}" >> "${GITHUB_OUTPUT}"
 
-          if [[ -f "media-video/concat-bin/concat-bin-${NEW_VER}.ebuild" && -f "media-video/concat/concat-${NEW_VER}.ebuild" ]]; then
+          if [[ -f "media-video/concat-bin/concat-bin-${NEW_VER}.ebuild" ]]; then
             echo "updated=false" >> "${GITHUB_OUTPUT}"
-            echo "Os pacotes já estão na versão mais recente (${NEW_VER})."
+            echo "concat-bin já está na versão mais recente (${NEW_VER})."
           else
             echo "updated=true" >> "${GITHUB_OUTPUT}"
             echo "Nova versão encontrada: ${NEW_VER}"
@@ -78,106 +78,22 @@ jobs:
         if: steps.check.outputs.updated == 'true'
         uses: actions/checkout@v4
 
-      - name: Bump concat-bin and concat ebuilds
+      - name: Bump concat-bin ebuild
         if: steps.check.outputs.updated == 'true'
         run: |
           set -euo pipefail
           git config --global --add safe.directory "${GITHUB_WORKSPACE}"
           NEW_VER="${{ steps.check.outputs.new_ver }}"
 
-          # 1. Atualizar media-video/concat-bin
           OLD_BIN=$(ls -v media-video/concat-bin/concat-bin-*.ebuild | tail -n 1)
           NEW_BIN="media-video/concat-bin/concat-bin-${NEW_VER}.ebuild"
+
           if [[ "${OLD_BIN}" != "${NEW_BIN}" ]]; then
             git mv "${OLD_BIN}" "${NEW_BIN}"
           fi
+
           (cd media-video/concat-bin && pkgdev manifest)
-
-          # 2. Atualizar media-video/concat (compilado da fonte)
-          if [[ -d "media-video/concat" ]]; then
-            OLD_SRC=$(ls -v media-video/concat/concat-*.ebuild | tail -n 1)
-            NEW_SRC="media-video/concat/concat-${NEW_VER}.ebuild"
-            if [[ "${OLD_SRC}" != "${NEW_SRC}" ]]; then
-              git mv "${OLD_SRC}" "${NEW_SRC}"
-            fi
-
-            python3 - "${NEW_VER}" << 'EOF'
-          import pathlib, re, sys, tomllib, urllib.parse, urllib.request, tarfile
-
-          ver = sys.argv[1]
-          tar_path = pathlib.Path(f"/tmp/concat-{ver}.tar.gz")
-          url = f"https://github.com/jub0t/Concat/archive/refs/tags/v{ver}.tar.gz"
-          urllib.request.urlretrieve(url, tar_path)
-
-          with tarfile.open(tar_path, "r:gz") as tf:
-              members = [m for m in tf.getmembers() if m.name in (f"Concat-{ver}/src/Cargo.lock", f"Concat-{ver}/flake.nix")]
-              tf.extractall("/tmp", members=members)
-
-          ebuild_path = pathlib.Path(f"media-video/concat/concat-{ver}.ebuild")
-          ebuild = ebuild_path.read_text(encoding="utf-8")
-
-          # Atualizar SKIA_TAG e SKIA_KEY a partir do flake.nix, se existir
-          flake_path = pathlib.Path(f"/tmp/Concat-{ver}/flake.nix")
-          if flake_path.exists():
-              flake = flake_path.read_text(encoding="utf-8")
-              m_ver = re.search(r'skiaVersion\s*=\s*"([^"]+)"', flake)
-              m_feat = re.search(r'skiaKeyFeatures\s*=\s*"([^"]+)"', flake)
-              m_key = re.search(r'x86_64-linux\s*=\s*\{[^}]*key\s*=\s*"([^"]+)"', flake, re.S)
-
-              if m_ver:
-                  ebuild = re.sub(r'^SKIA_TAG="[^"]*"', f'SKIA_TAG="{m_ver.group(1)}"', ebuild, flags=re.M)
-              if m_key:
-                  key = m_key.group(1)
-                  if m_feat:
-                      key = key.replace("${skiaKeyFeatures}", m_feat.group(1))
-                  ebuild = re.sub(r'^SKIA_KEY="[^"]*"', f'SKIA_KEY="{key}"', ebuild, flags=re.M)
-
-          # Atualizar CRATES e GIT_CRATES a partir de src/Cargo.lock
-          lock_path = pathlib.Path(f"/tmp/Concat-{ver}/src/Cargo.lock")
-          lock_data = tomllib.loads(lock_path.read_text(encoding="utf-8"))
-
-          crates = []
-          git_crates = {}
-          crates_io_sources = {
-              "registry+https://github.com/rust-lang/crates.io-index",
-              "sparse+https://index.crates.io/",
-          }
-          for pkg in lock_data.get("package", []):
-              name = pkg.get("name")
-              version = pkg.get("version")
-              source = pkg.get("source", "")
-              if not name or not version or not source:
-                  continue
-              if source in crates_io_sources:
-                  crates.append(f"{name}@{version}")
-              elif source.startswith("git+"):
-                  parsed = urllib.parse.urlparse(source[4:])
-                  rev = parsed.fragment
-                  clean_url = urllib.parse.urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", "", ""))
-                  repo_name = pathlib.PurePosixPath(parsed.path).name.removesuffix(".git")
-                  if rev:
-                      git_crates[name] = f"{clean_url};{rev};{repo_name}-%commit%"
-
-          crates = sorted(set(crates))
-          crates_block = 'CRATES="\n' + "".join(f"\t{c}\n" for c in crates) + '"'
-
-          ebuild = re.sub(r'declare -A GIT_CRATES=\(\n.*?\n\)\n*', '', ebuild, flags=re.S)
-          if git_crates:
-              git_lines = ["declare -A GIT_CRATES=("]
-              for k in sorted(git_crates):
-                  git_lines.append(f'\t[{k}]="{git_crates[k]}"')
-              git_lines.append(")\n")
-              ebuild = ebuild.replace("inherit cargo", "\n".join(git_lines) + "\ninherit cargo", 1)
-
-          ebuild = re.sub(r'^CRATES=".*?"', crates_block, ebuild, count=1, flags=re.S | re.M)
-          ebuild_path.write_text(ebuild, encoding="utf-8")
-          EOF
-
-            (cd media-video/concat && pkgdev manifest)
-          fi
-
-          # 3. Validar sintaxe e Manifest sem falhar em dependências do overlay ::guru
-          pkgcheck scan -c '-NonsolvableDepsInDev,-NonsolvableDepsInStable,-NonsolvableDepsInExp' --exit error
+          pkgcheck scan media-video/concat-bin --exit error
 
       - name: Commit and push updates
         if: steps.check.outputs.updated == 'true'
@@ -186,8 +102,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add media-video/concat-bin media-video/concat
+          git add media-video/concat-bin
           if ! git diff --cached --quiet; then
-            git commit -m "media-video/concat{,-bin}: bump to ${NEW_VER}"
+            git commit -m "media-video/concat-bin: bump to ${NEW_VER}"
             git push
           fi
