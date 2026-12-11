@@ -2,134 +2,119 @@
 
 
 cd ~/sugiura-overlay
-mkdir -p media-video/concat
 
-cat << 'EOF' > media-video/concat/metadata.xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
-<pkgmetadata>
-	<maintainer type="person">
-		<email>pggleme@protonmail.com</email>
-		<name>Gabriel Sugiura</name>
-	</maintainer>
-	<upstream>
-		<remote-id type="github">jub0t/Concat</remote-id>
-	</upstream>
-</pkgmetadata>
+cat << 'EOF' > .github/workflows/update-concat.yml
+name: Update Concat Bin
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-concat-bin:
+    runs-on: ubuntu-latest
+    container:
+      image: gentoo/stage3:latest
+
+    steps:
+      - name: Checkout overlay files
+        uses: actions/checkout@v4
+
+      - name: Check upstream latest release
+        id: check
+        run: |
+          NEW_VER=$(python3 - << 'EOF'
+          import json, urllib.request
+          req = urllib.request.Request(
+              "https://api.github.com/repos/jub0t/Concat/releases/latest",
+              headers={"User-Agent": "sugiura-overlay-updater"}
+          )
+          with urllib.request.urlopen(req) as resp:
+              data = json.load(resp)
+          print(data["tag_name"].lstrip("v"))
+          EOF
+          )
+
+          echo "new_ver=${NEW_VER}" >> "${GITHUB_OUTPUT}"
+
+          if [[ -f "media-video/concat-bin/concat-bin-${NEW_VER}.ebuild" ]]; then
+            echo "updated=false" >> "${GITHUB_OUTPUT}"
+            echo "concat-bin já está na versão mais recente (${NEW_VER})."
+          else
+            echo "updated=true" >> "${GITHUB_OUTPUT}"
+            echo "Nova versão encontrada: ${NEW_VER}"
+          fi
+
+      - name: Setup Portage tree, Git and packaging tools
+        if: steps.check.outputs.updated == 'true'
+        run: |
+          mkdir -p /etc/portage/repos.conf /etc/portage/binrepos.conf /var/db/repos/gentoo /var/cache/distfiles
+
+          cat << 'EOF' > /etc/portage/repos.conf/gentoo.conf
+          [DEFAULT]
+          main-repo = gentoo
+
+          [gentoo]
+          location = /var/db/repos/gentoo
+          sync-type = webrsync
+          sync-uri = https://distfiles.gentoo.org/snapshots
+          EOF
+
+          cat << 'EOF' > /etc/portage/binrepos.conf/gentoobinhost.conf
+          [binhost]
+          priority = 9999
+          sync-uri = https://distfiles.gentoo.org/releases/amd64/binpackages/23.0/x86-64/
+          EOF
+
+          getuto
+          emerge-webrsync
+
+          printf '%s\n' \
+            'ACCEPT_KEYWORDS="~amd64"' \
+            "MAKEOPTS=\"-j$(nproc)\"" \
+            'FEATURES="getbinpkg"' >> /etc/portage/make.conf
+
+          emerge --quiet --oneshot dev-vcs/git dev-util/pkgdev
+
+      - name: Checkout repository with Git
+        if: steps.check.outputs.updated == 'true'
+        uses: actions/checkout@v4
+
+      - name: Bump concat-bin ebuild
+        if: steps.check.outputs.updated == 'true'
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+          NEW_VER="${{ steps.check.outputs.new_ver }}"
+
+          OLD_BIN=$(ls -v media-video/concat-bin/concat-bin-*.ebuild | tail -n 1)
+          NEW_BIN="media-video/concat-bin/concat-bin-${NEW_VER}.ebuild"
+
+          if [[ "${OLD_BIN}" != "${NEW_BIN}" ]]; then
+            git mv "${OLD_BIN}" "${NEW_BIN}"
+          fi
+
+          (cd media-video/concat-bin && pkgdev manifest)
+          pkgcheck scan media-video/concat-bin --exit error
+
+      - name: Commit and push updates
+        if: steps.check.outputs.updated == 'true'
+        run: |
+          NEW_VER="${{ steps.check.outputs.new_ver }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add media-video/concat-bin
+          if ! git diff --cached --quiet; then
+            git commit -m "media-video/concat-bin: bump to ${NEW_VER}"
+            git push
+          fi
 EOF
 
-cat << 'EOF' > media-video/concat/concat-0.2.13.ebuild
-# Copyright 2026 Gentoo Authors
-# Distributed under the terms of the GNU General Public License v2
-
-EAPI=8
-
-LLVM_COMPAT=( {18..21} )
-RUST_MIN_VER="1.93.0"
-
-inherit cargo desktop llvm-r1 xdg
-
-DESCRIPTION="Free, open-source, cross-platform non-linear video editor"
-HOMEPAGE="https://concatapp.com https://github.com/jub0t/Concat"
-
-SKIA_TAG="0.157.0"
-SKIA_KEY="30669978c3f39a73e8a7-x86_64-unknown-linux-gnu-ganesh-gl-jpegd-jpege-pdf-vulkan"
-
-CRATES="
-"
-
-SRC_URI="
-	https://github.com/jub0t/Concat/archive/refs/tags/v${PV}.tar.gz -> ${P}.tar.gz
-	amd64? (
-		https://github.com/rust-skia/skia-binaries/releases/download/${SKIA_TAG}/skia-binaries-${SKIA_KEY}.tar.gz
-	)
-	${CARGO_CRATE_URIS}
-"
-
-S="${WORKDIR}/Concat-${PV}"
-
-LICENSE="AGPL-3+"
-SLOT="0"
-KEYWORDS="~amd64"
-
-DEPEND="
-	dev-libs/openssl:0=
-	dev-libs/wayland
-	media-libs/alsa-lib
-	media-libs/fontconfig
-	media-libs/freetype
-	media-libs/libglvnd
-	media-libs/vulkan-loader
-	>=media-video/ffmpeg-7.0:=
-	sci-libs/onnxruntime:=
-	x11-libs/gtk+:3
-	x11-libs/libX11
-	x11-libs/libXcursor
-	x11-libs/libXi
-	x11-libs/libXrandr
-	x11-libs/libxkbcommon
-"
-RDEPEND="
-	${DEPEND}
-	!media-video/concat-bin
-"
-BDEPEND="
-	dev-build/cmake
-	virtual/pkgconfig
-	$(llvm_gen_dep '
-		llvm-core/clang:${LLVM_SLOT}=
-	')
-"
-
-pkg_setup() {
-	llvm-r1_pkg_setup
-	rust_pkg_setup
-}
-
-src_unpack() {
-	cargo_src_unpack
-
-	if use amd64; then
-		mkdir -p "${WORKDIR}/skia-binaries" || die
-		cp "${DISTDIR}/skia-binaries-${SKIA_KEY}.tar.gz" "${WORKDIR}/skia-binaries/" || die
-	fi
-}
-
-src_configure() {
-	export SKIA_BINARIES_URL="file://${WORKDIR}/skia-binaries/skia-binaries-{key}.tar.gz"
-	export ORT_LIB_LOCATION="${ESYSROOT}/usr/$(get_libdir)"
-	export ORT_PREFER_DYNAMIC_LINK="1"
-	export CARGO_PROFILE_RELEASE_CODEGEN_UNITS="16"
-
-	pushd "${S}/src" >/dev/null || die
-	cargo_src_configure
-	popd >/dev/null || die
-}
-
-src_compile() {
-	pushd "${S}/src" >/dev/null || die
-	cargo_src_compile --package concat
-	popd >/dev/null || die
-}
-
-src_install() {
-	dobin "${S}/src/target/release/concat"
-
-	newicon -s 512 "${S}/assets/concat_logo_512.png" concat.png
-
-	cat <<- 'EOF' > "${T}/concat.desktop" || die
-		[Desktop Entry]
-		Version=1.0
-		Type=Application
-		Name=Concat
-		GenericName=Video Editor
-		Comment=Free, open-source, cross-platform non-linear video editor
-		Exec=/usr/bin/concat %U
-		Icon=concat
-		Terminal=false
-		Categories=AudioVideo;Video;AudioVideoEditing;
-		StartupWMClass=concat
-	EOF
-	domenu "${T}/concat.desktop"
-}
-EOF
+git add .github/workflows/update-concat.yml
+git commit -m "ci: bump only media-video/concat-bin"
+git push
